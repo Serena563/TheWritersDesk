@@ -4144,7 +4144,7 @@ function bindSafety(body){
   body.querySelectorAll('[data-sfdl]').forEach(b=>b.onclick=()=>downloadSafety(b.dataset.sfdl));
 }
 
-const APP_VERSION='2026-11-24c';
+const APP_VERSION='2026-11-30a';
 /* ================= TEASERS: lines you might share before the book is out ================= */
 function selectionPieces(range){
   const box=document.createElement('div'); box.appendChild(range.cloneContents());
@@ -4392,21 +4392,25 @@ function ufLink(){
       if(nm.type!=='character'){ if(nm.uf){ const c=ufChar(nm); if(c && b) c.books=c.books.filter(x=>x!==b.id); nm.uf=null; desk=true; } continue; }
       let c=ufChar(nm);
       if(!c && nm.uf){ if(UFS.gone[nm.uf]){ nm.uf=null; nm.ufOff=true; desk=true; continue; } }
-      if(c){ taken.add(c.id); if(b && !c.books.includes(b.id)) c.books.push(b.id); if(ufFill(nm,c)) desk=true; }
+      if(c && b && !c.books.includes(b.id) && nm.ufBk===b.id){ /* taken out of this book in Unfurl */
+        if(nm.ufMade && !Object.keys(nm.fields||{}).some(k=>!(k in UF_MAP) && String(nm.fields[k]||'').trim())) p.names=p.names.filter(x=>x!==nm);
+        else { nm.ufPrev=c.id; nm.uf=null; nm.ufOff=true; nm.ufWhy='book'; }
+        desk=true; continue; }
+      if(c){ taken.add(c.id); if(b && !c.books.includes(b.id)) c.books.push(b.id); if(b) nm.ufBk=b.id; if(ufFill(nm,c)) desk=true; }
     }
     if(!b) continue;
     for(const nm of p.names){
       if(nm.type!=='character' || nm.uf || nm.ufOff) continue;
       const c=ufMatch(nm,b,taken)||ufNewChar(nm,b);
-      nm.uf=c.id; taken.add(c.id); if(!c.books.includes(b.id)) c.books.push(b.id); ufFill(nm,c); desk=true;
+      nm.uf=c.id; nm.ufBk=b.id; taken.add(c.id); if(!c.books.includes(b.id)) c.books.push(b.id); ufFill(nm,c); desk=true;
     }
     for(const c of UFS.chars){
       if(!c.books.includes(b.id) || taken.has(c.id) || !c.name.trim()) continue;
       let nm=p.names.find(n=>n.type==='character' && !n.uf && [n.name,...(n.aliases||[])].some(a=>ufNorm(a)===ufNorm(c.name)));
-      if(nm) nm.ufOff=false;
+      if(nm){ nm.ufOff=false; delete nm.ufWhy; }
       else { if(p.names.some(n=>[n.name,...(n.aliases||[])].some(a=>ufNorm(a)===ufNorm(c.name)))) continue;
         const now=new Date().toISOString(); nm={id:uid(),name:c.name.trim(),type:'character',aliases:[],links:[],first:now,added:now,fields:{}}; p.names.push(nm); }
-      nm.uf=c.id; taken.add(c.id); ufFill(nm,c); desk=true;
+      if(!nm.fields||!Object.keys(nm.fields).length) nm.ufMade=true; nm.uf=c.id; nm.ufBk=b.id; taken.add(c.id); ufFill(nm,c); desk=true;
     }
   }
   const uf=ufMark();
@@ -4451,6 +4455,7 @@ function ufCardHTML(nm){
   if(nm.type!=='character' || !UFS || !UF.seen) return '';
   const c=ufChar(nm);
   if(!c){
+    if(nm.ufOff && nm.ufWhy==='book') return `<div class="ufbox"><p class="sub">In Unfurl, ${esc(nm.name)} is no longer in this book. This card stays here with everything on it, and you can remove it if it doesn't belong.</p><button class="mini" data-ufagain>Put back in this book</button></div>`;
     if(nm.ufOff) return `<div class="ufbox"><p class="sub">${esc(nm.name)} is no longer in Unfurl. Everything on this card stays here.</p><button class="mini" data-ufagain>Share with Unfurl again</button></div>`;
     if(!ufBookFor(P())) return `<div class="ufbox"><p class="sub">Choose which book in Unfurl belongs to this story, under All names, and this card is shared with Unfurl.</p></div>`;
     return '';
@@ -4474,7 +4479,7 @@ function ufCardBind(root,nm){
   const blk=id=>{ const c=ufChar(nm); return c&&c.blocks.find(x=>x.id===id); };
   root.querySelectorAll('[data-ufb]').forEach(t=>t.addEventListener('input',()=>{ const b=blk(t.dataset.ufb); if(b){ b.text=t.value; ufTouch(); } }));
   root.querySelectorAll('[data-ufl]').forEach(t=>t.addEventListener('input',()=>{ const [bid,lid]=t.dataset.ufl.split(':'); const b=blk(bid), l=b&&b.lines.find(x=>x.id===lid); if(l){ l.value=t.value; ufTouch(); } }));
-  const ag=root.querySelector('[data-ufagain]'); if(ag) ag.onclick=()=>{ nm.ufOff=false; scheduleSave(); ufLink(); ufSoon(1000); renderSide(); };
+  const ag=root.querySelector('[data-ufagain]'); if(ag) ag.onclick=()=>{ if(nm.ufWhy==='book'&&nm.ufPrev){ const c=UFS.chars.find(x=>x.id===nm.ufPrev), b=ufBookFor(P()); if(c&&b){ if(!c.books.includes(b.id)) c.books.push(b.id); nm.uf=c.id; nm.ufBk=b.id; } } nm.ufOff=false; delete nm.ufWhy; delete nm.ufPrev; scheduleSave(); ufLink(); ufSoon(1000); renderSide(); };
 }
 /* ---- in the list of names: which Unfurl book is this story? ---- */
 function ufNamesRow(p){
