@@ -2163,6 +2163,7 @@ async function dbxPullL(){
   const f=await dbxDown(LFILE); if(!f){ dbxDirtyL=true; return; }
   if(f.rev===DBX.rev.l) return;
   const won=LOG.mergeIn(JSON.parse(f.text)); DBX.rev.l=f.rev; dbxSave(); if(won) dbxDirtyL=true;
+  try{ if(LOG.tidy(S.projects.map(x=>x.id))) dbxDirtyL=true; }catch(e){}
 }
 async function dbxPushOne(file,key,getText,pull){
   for(let i=0;i<3;i++){
@@ -3686,17 +3687,24 @@ return {
     if(!Array.isArray(live)||!live.length) return 0; const run=runningDay(); const now=Date.now(); let n=0;
     S.settings.gone=S.settings.gone||{};
     const isLive=p=>p.sbId&&live.includes(p.sbId), weight=id=>Object.values(S.days).reduce((a,d)=>a+(d.sprints||[]).filter(x=>x.pid===id).length,0);
+    const fold=(o,keep)=>{
+      for(const [ds,d] of Object.entries(S.days)){ let ch=false;
+        (d.sprints||[]).forEach(x=>{ if(x.pid===o.id){ x.pid=keep.id; ch=true; } });
+        if(d.proj&&d.proj[o.id]){ if(!d.proj[keep.id]) d.proj[keep.id]=d.proj[o.id]; delete d.proj[o.id]; ch=true; }
+        if(d.running&&d.running.pid===o.id){ d.running.pid=keep.id; ch=true; }
+        if(ch) touch(ds); }
+      if(!keep.target&&o.target) keep.target=o.target;
+      if(S.settings.activeProject===o.id) S.settings.activeProject=keep.id;
+      S.settings.projects=S.settings.projects.filter(x=>x!==o); S.settings.gone[o.id]=now; n++; };
+    const best=g=>g.find(p=>p.id===S.settings.activeProject)||g.slice().sort((a,b)=>weight(b.id)-weight(a.id)||String(a.id).localeCompare(String(b.id)))[0];
+    /* one story, several books: each device once made its own. Put them back together. */
+    const bySb={}; S.settings.projects.forEach(p=>{ if(isLive(p)) (bySb[p.sbId]=bySb[p.sbId]||[]).push(p); });
+    for(const g of Object.values(bySb)){ if(g.length<2) continue; const keep=best(g); for(const o of g) if(o!==keep) fold(o,keep); }
+    /* the same title, and the story behind it is gone: also the same book */
     const groups={}; S.settings.projects.forEach(p=>{ const k=String(p.title||'').trim().toLowerCase(); (groups[k]=groups[k]||[]).push(p); });
     for(const g of Object.values(groups)){ if(g.length<2) continue;
-      const keep=g.find(isLive)||g.find(p=>p.id===S.settings.activeProject)||g.slice().sort((a,b)=>weight(b.id)-weight(a.id))[0];
-      for(const o of g){ if(o===keep||isLive(o)||(run&&run.running&&run.running.pid===o.id)) continue;
-        for(const [ds,d] of Object.entries(S.days)){ let ch=false;
-          (d.sprints||[]).forEach(x=>{ if(x.pid===o.id){ x.pid=keep.id; ch=true; } });
-          if(d.proj&&d.proj[o.id]){ if(!d.proj[keep.id]) d.proj[keep.id]=d.proj[o.id]; delete d.proj[o.id]; ch=true; }
-          if(ch) touch(ds); }
-        if(!keep.target&&o.target) keep.target=o.target;
-        if(S.settings.activeProject===o.id) S.settings.activeProject=keep.id;
-        S.settings.projects=S.settings.projects.filter(x=>x!==o); S.settings.gone[o.id]=now; n++; } }
+      const keep=g.find(isLive)||best(g);
+      for(const o of g){ if(o===keep||isLive(o)) continue; fold(o,keep); } }
     S.settings.projects=S.settings.projects.filter(p=>{
       const orphan=p.sbId && !live.includes(p.sbId);
       if(!orphan || hasData(p.id) || p.target || p.id===S.settings.activeProject || (run&&run.running&&run.running.pid===p.id)) return true;
@@ -4144,7 +4152,7 @@ function bindSafety(body){
   body.querySelectorAll('[data-sfdl]').forEach(b=>b.onclick=()=>downloadSafety(b.dataset.sfdl));
 }
 
-const APP_VERSION='2026-11-30a';
+const APP_VERSION='2026-11-30b';
 /* ================= TEASERS: lines you might share before the book is out ================= */
 function selectionPieces(range){
   const box=document.createElement('div'); box.appendChild(range.cloneContents());
