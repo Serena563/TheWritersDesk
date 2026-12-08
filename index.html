@@ -3099,32 +3099,37 @@ function rTimer(day,isToday){
 }
 function minsOf(pid,ds){ try{ return bridge.minutes(pid,ds)||{}; }catch(e){ return {}; } }
 function wordsBetween(pid,ds,start,end){ const t0=parseISO(ds).getTime(); let w=0; for(const [m,v] of Object.entries(minsOf(pid,ds))){ const ts=t0+(+m)*60000; if(ts>=start-60000&&ts<end) w+=v; } return w; }
-function unlogged(day){
+function unlogged(day,all){
   const out=[], t0=parseISO(day.date).getTime(), run=day.running;
   for(const p of S.settings.projects){ if(!p.sbId||p.archived) continue;
     const mins=Object.entries(minsOf(p.id,day.date)).map(([m,v])=>[+m,v]).sort((a,b)=>a[0]-b[0]); if(!mins.length) continue;
     const sp=day.sprints.filter(s=>s.end&&s.pid===p.id).map(s=>[s.start,s.end]); if(run&&run.pid===p.id) sp.push([run.start,Date.now()+60000]);
-    const covered=ts=>sp.some(([a,b])=>ts>=a-60000&&ts<b+60000);
+    const covered=ts=>sp.some(([a,b])=>ts>=a-60000&&ts<b);
     let seg=null; const segs=[];
     for(const [m,v] of mins){ const ts=t0+m*60000; if(covered(ts)) { seg=null; continue; }
       if(!seg || m-seg.to>20 || sp.some(([a])=>a>t0+seg.to*60000&&a<ts)){ seg={pid:p.id,from:m,to:m,words:0,act:0,lastM:null}; segs.push(seg); }
       if(seg.lastM!=null){ const g=m-seg.lastM-1; if(g<=5) seg.act+=g; } seg.act+=1; seg.lastM=m;
       seg.to=m; seg.words+=v; }
-    segs.filter(s=>s.words>=20).forEach(s=>out.push(s));
+    segs.filter(s=>s.words>=(all?1:20)).forEach(s=>out.push(s));
   }
   for(const p of S.settings.projects){ if(!p.sbId||p.archived) continue;
     const minsW=Object.values(minsOf(p.id,day.date)).reduce((a,v)=>a+v,0);
     let dw=0; try{ dw=bridge.dayWords(p.id,day.date)||0; }catch(e){}
     const inSprints=day.sprints.filter(s=>s.end&&s.pid===p.id).reduce((a,s)=>a+(+s.words||0),0);
     const rest=dw-minsW-Math.max(0,inSprints-minsW);
-    if(rest>=20 && !(run&&run.pid===p.id)){
+    if(rest>=20 && !all && !(run&&run.pid===p.id)){
       const now=new Date(), isT=day.date===todayISO(); const nowM=now.getHours()*60+now.getMinutes();
       const from=day.start!=null?Math.round((day.start-t0)/60000):null, to=day.end!=null?Math.round((day.end-t0)/60000)-1:(isT?nowM:null);
       out.push({pid:p.id, from, to, words:rest, loose:true});
     }
   }
-  return out.slice(0,4);
+  return all?out:out.slice(0,4);
 }
+function openNow(day){ if(day.date!==todayISO()) return {min:0,words:0}; let min=0,words=0;
+  for(const u of unlogged(day,true)) if(!u.loose&&segOpen(day,u)){ min+=Math.min(u.to+1-u.from,u.act||0); words+=u.words; } return {min,words}; }
+function todayWriting(){ const ds=todayISO(), day=S.days[ds]||newDay(ds); let min=day.sprints.reduce((a,s)=>a+sprintMin(s),0);
+  const r=day.running; if(r&&r.start) min+=Math.max(0,(r.paused?r.paused:Date.now())-r.start-(r.pauseMs||0))/60000;
+  min+=openNow(day).min; return {min}; }
 const durTxt=m=>{ m=Math.max(1,Math.round(m||0)); const nl=L()==='nl', h=Math.floor(m/60), r=m%60; return h?`${h} ${nl?'uur':(h>1?'hours':'hour')}${r?` ${r} min`:''}`:`${r} min`; };
 const segOpen=(day,u)=>{ if(day.date!==todayISO()||u.loose) return false; const now=new Date(); return now.getHours()*60+now.getMinutes()-u.to<=20; };
 function rUnlogged(day){
@@ -3150,8 +3155,8 @@ function autoLog(force){
   for(let i=0;i<21;i++){
     const ds=addDays(td,-i), had=!!S.days[ds], day=S.days[ds]||newDay(ds);
     let added=0;
-    for(let guard=0;guard<12;guard++){
-      const u=unlogged(day).find(x=>!x.loose&&x.from!=null&&x.to!=null&&!segOpen(day,x)); if(!u) break;
+    for(let guard=0;guard<40;guard++){
+      const u=unlogged(day,true).find(x=>!x.loose&&x.from!=null&&x.to!=null&&!segOpen(day,x)); if(!u) break;
       const t0=parseISO(ds).getTime(), span=u.to+1-u.from, act=Math.min(span,u.act||span);
       const sp={id:'auto-'+u.pid+'-'+ds+'-'+u.from,pid:u.pid,start:t0+u.from*60000,end:t0+(u.to+1)*60000,planned:null,words:u.words,pause:(span-act)*60000,auto:true};
       if(day.sprints.some(x=>x.id===sp.id)) break;
@@ -3177,7 +3182,7 @@ function rSprints(day,st){
   const dsv=day.start!=null?hm(day.start):'',dev=day.end!=null?hm(day.end):'';
   return`<section class="panel"><h3>${t('sprints')}</h3>
     ${list.length?`<ul class="sprints">${rows}</ul>`:`<p class="muted small" style="margin:0">${t('noSprints')}</p>`}
-    <div class="summary"><span>${t('writingTime')} <b>${fmtMin(st.minutes)}</b></span>${(()=>{let m=0;try{m=bridge.thinkMin?bridge.thinkMin(day.date):0}catch(e){}return m?`<span>${L()==='nl'?'Denktijd':'Thinking time'} <b>${fmtMin(m)}</b></span>`:''})()}<span>${t('sprints')} <b>${st.sprints}</b></span><span>${t('breaks')} <b>${st.breaks}</b>${st.breaks?` (${fmtMin(st.breakMin)})`:''}</span>${st.span?`<span>${t('span')} <b>${fmtMin(st.span)}</b></span>`:''}</div>
+    <div class="summary"><span>${t('writingTime')} <b>${fmtMin(st.minutes)}</b>${(()=>{const o=openNow(day);return o.min?` <small class="muted">+ ${fmtMin(o.min)} ${L()==='nl'?'nu bezig':'going now'}</small>`:''})()}</span>${(()=>{let m=0;try{m=bridge.thinkMin?bridge.thinkMin(day.date):0}catch(e){}return m?`<span>${L()==='nl'?'Denktijd':'Thinking time'} <b>${fmtMin(m)}</b></span>`:''})()}<span>${t('sprints')} <b>${st.sprints}</b></span><span>${t('breaks')} <b>${st.breaks}</b>${st.breaks?` (${fmtMin(st.breakMin)})`:''}</span>${st.span?`<span>${t('span')} <b>${fmtMin(st.span)}</b></span>`:''}</div>
     <div class="times">
       <label>${t('dayStart')}<span class="row"><input type="time" data-dayt="start" value="${dsv}"><button class="btn ghost small" data-act="day-now" data-v="start">${t('now')}</button></span></label>
       <label>${t('dayEnd')}<span class="row"><input type="time" data-dayt="end" value="${dev}"><button class="btn ghost small" data-act="day-now" data-v="end">${t('now')}</button></span></label>
@@ -3198,7 +3203,9 @@ function rWords(day){
     ${pids.length>1?`<div class="chips" style="margin-bottom:12px">${pids.map(x=>`<button class="chip ${x===cur?'on':''}" data-act="words-pid" data-id="${x}">${esc(proj(x).title)}</button>`).join('')}</div>`:`<p class="muted small" style="margin:-4px 0 12px">${esc(p.title)}</p>`}
     <div class="wgrid">
       <label>${t('phase')}<select data-phase="${cur}">${S.settings.lists.phase.map(x=>`<option value="${esc(x)}" ${x===phase?'selected':''}>${esc(o(x))}</option>`).join('')}</select></label>
-      <label>${t('fromSprints')}<span class="readout">${num(sw)}</span></label>
+      ${(()=>{ let dw=0; try{ dw=bridge.dayWords(cur,day.date)||0; }catch(e){} const nl=L()==='nl';
+        if(dw>sw) return `<label>${nl?'Woorden geschreven':'Words written'}<span class="readout">${num(dw)}</span><small class="muted">${num(sw)} ${nl?'in je sessies, de rest loopt nu nog':'in your sessions, the rest is still going'}</small></label>`;
+        return `<label>${t('fromSprints')}<span class="readout">${num(sw)}</span></label>`; })()}
       ${f.totals!==false?`<label>${t('msStart')}<input type="number" inputmode="numeric" min="0" data-pw="startTotal" data-pid="${cur}" value="${v('startTotal')}"></label>
       <label>${t('msEnd')}<input type="number" inputmode="numeric" min="0" data-pw="endTotal" data-pid="${cur}" value="${v('endTotal')}"></label>
       <label>${t('net')}<span class="readout" id="net-out">${net==null?'–':(net>0?'+':'')+num(net)}</span></label>`:''}
@@ -3637,6 +3644,7 @@ return {
   fillGaps,
   running(){ return !!runningDay(); },
   paused(){ const d=runningDay(); return !!(d&&d.running.paused); },
+  todayMin(){ return Math.round(todayWriting().min); },
   togglePause(){ togglePause(); },
   quickStart(){ if(runningDay()) return; if(view.preset==null) view.preset=S.settings.defaultPreset; startSprint(); },
   quickStop(){ if(runningDay()) finishSprint(Date.now(),false); },
@@ -3735,7 +3743,8 @@ const pick=a=>a[Math.floor(Math.random()*a.length)];
 const CHEER={
   first:[n=>`Your first goal day! ${fmt(n)} words. This is how books get written.`],
   goal:[n=>`You reached your goal for today. ${fmt(n)} words.`, n=>`Goal met! ${fmt(n)} words today. That is real work.`, n=>`There it is: ${fmt(n)} words. Your story thanks you.`, n=>`${fmt(n)} words today. Look at you go.`, n=>`Today's goal, done. ${fmt(n)} words closer to the whole story.`],
-  mile:[(t,m)=>`${t} just passed ${fmt(m)} words written. Wonderful.`, (t,m)=>`${fmt(m)} words written for ${t}. Every one of them counts.`]
+  mile:[(t,m)=>`All your drafts of ${t} together: ${fmt(m)} words written. Wonderful.`, (t,m)=>`${fmt(m)} words written for ${t}, across all your drafts. Every one of them counts.`],
+  dmile:[(d,t,m)=>`${d} of ${t} just passed ${fmt(m)} words.`, (d,t,m)=>`${fmt(m)} words in ${d} of ${t}. Look at it grow.`]
 };
 let cheerT=null, confRun=0;
 function cheer(msg,sub,big){
@@ -3769,7 +3778,7 @@ function confetti(count,dur){
 /* which goal counts today: drafting counts words, rewriting can count minutes */
 const rwMode=()=>{ const p=P(); return !!p && (p.mode==='rewrite'||p.mode==='read'); };
 const GR=()=>S.goalRw||(S.goalRw={type:'minutes',n:60});
-const activeMin=()=>Math.floor(((S.active||{})[today()]||0)/60);
+const activeMin=()=>{ try{ if(LOG&&LOG.todayMin) return LOG.todayMin(); }catch(e){} return Math.floor(((S.active||{})[today()]||0)/60); };
 let lastAct=0;
 function bumpActive(){
   if(!S) return; const now=Date.now(), gap=now-lastAct; lastAct=now;
@@ -3799,7 +3808,13 @@ function checkGoals(){
   if(p){
     S.miles=S.miles||{}; const reached=MILES.filter(m=>p.stats.total>=m).pop()||0;
     if(S.miles[p.id]===undefined){ S.miles[p.id]=reached; changed=true; }
-    else if(reached>S.miles[p.id]){ S.miles[p.id]=reached; changed=true; cheer(pick(CHEER.mile)(p.title,reached),'',false); }
+    else if(reached>S.miles[p.id]){ S.miles[p.id]=reached; changed=true; if(p.drafts.filter(d=>d.html&&d.html.length>200).length>1) cheer(pick(CHEER.mile)(p.title,reached),'',false); }
+    /* the draft you are working in now: how long it is */
+    if(Date.now()-(checkGoals.dT||0)>30000){ checkGoals.dT=Date.now();
+      const slot=(p.mode==='write'||!p.mode)?p.slots.first:p.slots.second, d=p.drafts.find(x=>x.id===slot);
+      if(d){ S.dmiles=S.dmiles||{}; const w=msWords(p), r=MILES.filter(m=>w>=m).pop()||0;
+        if(S.dmiles[d.id]===undefined){ S.dmiles[d.id]=r; changed=true; }
+        else if(r>S.dmiles[d.id]){ S.dmiles[d.id]=r; changed=true; cheer(pick(CHEER.dmile)(d.name,p.title,r),'',false); } } }
     const tgt=LOG&&LOG.target(p.id);
     if(tgt && Date.now()-(checkGoals.lenT||0)>30000){ checkGoals.lenT=Date.now(); const q=quarter(msWords(p),tgt); p.lenMiles=p.lenMiles||{};
       if(p.lenMiles[tgt]===undefined){ p.lenMiles[tgt]=q; changed=true; }
@@ -4152,7 +4167,7 @@ function bindSafety(body){
   body.querySelectorAll('[data-sfdl]').forEach(b=>b.onclick=()=>downloadSafety(b.dataset.sfdl));
 }
 
-const APP_VERSION='2026-11-30b';
+const APP_VERSION='2026-12-08b';
 /* ================= TEASERS: lines you might share before the book is out ================= */
 function selectionPieces(range){
   const box=document.createElement('div'); box.appendChild(range.cloneContents());
